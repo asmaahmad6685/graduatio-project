@@ -1052,6 +1052,88 @@ namespace graduatio_project.Controllers
         }
 
         // POST api/center/workspace/reviews/{reviewId}/reply: stores the center's reply to a review.
+        // POST api/center/workspace/appointments: books an appointment for one of the center's patients.
+        [HttpPost("workspace/appointments")]
+        public async Task<IActionResult> CreateAppointment(SaveAppointmentDto dto)
+        {
+            var resolved = await ResolveCenterAsync();
+            if (resolved.error != null)
+            {
+                return resolved.error;
+            }
+
+            var centerId = resolved.center!.CenterId;
+            var prepared = await PrepareAppointmentAsync(centerId, dto, null);
+            if (prepared.error != null)
+            {
+                return prepared.error;
+            }
+
+            var appointment = new Appointment
+            {
+                PatientId = dto.PatientId,
+                CenterId = centerId,
+                TherapistId = dto.TherapistId,
+                ServiceId = dto.ServiceId,
+                StartDateTime = prepared.start,
+                EndDateTime = prepared.end,
+                PriceAtBooking = prepared.service!.Price,
+                PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim(),
+                Status = "Confirmed",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            _context.Appointments.Add(appointment);
+            await _context.SaveChangesAsync();
+
+            return StatusCode(StatusCodes.Status201Created,
+                await MapAppointmentAsync(appointment.AppointmentId));
+        }
+
+        // PUT api/center/workspace/appointments/{appointmentId:int}: moves an appointment to another patient, therapist, service or slot.
+        [HttpPut("workspace/appointments/{appointmentId:int}")]
+        public async Task<IActionResult> UpdateAppointment(int appointmentId, SaveAppointmentDto dto)
+        {
+            var resolved = await ResolveCenterAsync();
+            if (resolved.error != null)
+            {
+                return resolved.error;
+            }
+
+            var centerId = resolved.center!.CenterId;
+            var appointment = await _context.Appointments
+                .FirstOrDefaultAsync(a => a.AppointmentId == appointmentId
+                    && a.CenterId == centerId);
+
+            if (appointment == null)
+            {
+                return ApiError.NotFound("not_found", "Appointment not found.");
+            }
+
+            if (appointment.Status is "Completed" or "Cancelled")
+            {
+                return ApiError.Conflict("conflict", "A finished appointment cannot be changed.");
+            }
+
+            var prepared = await PrepareAppointmentAsync(centerId, dto, appointmentId);
+            if (prepared.error != null)
+            {
+                return prepared.error;
+            }
+
+            appointment.PatientId = dto.PatientId;
+            appointment.TherapistId = dto.TherapistId;
+            appointment.ServiceId = dto.ServiceId;
+            appointment.StartDateTime = prepared.start;
+            appointment.EndDateTime = prepared.end;
+            appointment.PriceAtBooking = prepared.service!.Price;
+            appointment.PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim();
+
+            await _context.SaveChangesAsync();
+
+            return Ok(await MapAppointmentAsync(appointmentId));
+        }
+
         [HttpPost("workspace/reviews/{reviewId:int}/reply")]
         public async Task<IActionResult> ReplyToReview(int reviewId, ReplyToReviewDto dto)
         {
@@ -1180,6 +1262,100 @@ namespace graduatio_project.Controllers
                 {
                     ["SpecialtyId"] = new[] { "Specialty does not exist." }
                 }, "Specialty does not exist.");
+        }
+
+        //  يتحقق من طلب إضافة أو تعديل موعد: التاريخ والوقت، وانتماء المريض
+        //  والمعالج والخدمة لهذا المركز، وعدم تداخل الموعد مع موعد آخر.
+        private async Task<(DateTime start, DateTime end, Service? service, IActionResult? error)>
+            PrepareAppointmentAsync(int centerId, SaveAppointmentDto dto, int? appointmentId)
+        {
+            var errors = new Dictionary<string, string[]>();
+
+            if (!DateOnly.TryParseExact(dto.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var day))
+            {
+                errors["Date"] = new[] { "Date is required in YYYY-MM-DD format." };
+            }
+
+            if (!TimeOnly.TryParseExact(dto.Time, "HH:mm", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var time))
+            {
+                errors["Time"] = new[] { "Time is required in HH:MM format." };
+            }
+
+            if (errors.Count > 0)
+            {
+                return (default, default, null, ApiError.Validation(errors));
+            }
+
+            var patientExists = await _context.Patients.AsNoTracking()
+                .Include(p => p.User)
+                .AnyAsync(p => p.PatientId == dto.PatientId && p.User.IsActive);
+
+            if (!patientExists)
+            {
+                errors["PatientId"] = new[] { "Choose an active patient of this center." };
+            }
+
+            var therapistExists = await _context.Therapists.AsNoTracking()
+                .AnyAsync(t => t.TherapistId == dto.TherapistId
+                    && t.CenterId == centerId && t.IsActive);
+
+            if (!therapistExists)
+            {
+                errors["TherapistId"] = new[] { "Choose an available therapist of this center." };
+            }
+
+            var service = await _context.Services.AsNoTracking()
+                .FirstOrDefaultAsync(s => s.ServiceId == dto.ServiceId
+                    && s.CenterId == centerId && s.IsActive);
+
+            if (service == null)
+            {
+                errors["ServiceId"] = new[] { "Choose an active service of this center." };
+            }
+
+            if (errors.Count > 0)
+            {
+                return (default, default, null, ApiError.Validation(errors));
+            }
+
+            if (day < DateOnly.FromDateTime(DateTime.Now))
+            {
+                return (default, default, null, ApiError.Validation(
+                    new Dictionary<string, string[]>
+                    {
+                        ["Date"] = new[] { "New appointments cannot be in the past." }
+                    }));
+            }
+
+            var start = day.ToDateTime(time);
+            var end = start.AddMinutes(service!.DurationMinutes);
+
+            var freeStatuses = new[] { "Cancelled", "Rejected" };
+            var clashes = await _context.Appointments.AsNoTracking()
+                .AnyAsync(a => a.AppointmentId != (appointmentId ?? 0)
+                    && !freeStatuses.Contains(a.Status)
+                    && (a.TherapistId == dto.TherapistId || a.PatientId == dto.PatientId)
+                    && a.StartDateTime < end && start < a.EndDateTime);
+
+            if (clashes)
+            {
+                return (default, default, null, ApiError.Conflict(
+                    "slot_unavailable", "That time overlaps another appointment."));
+            }
+
+            return (start, end, service, null);
+        }
+
+        //  يقرأ الموعد بالشكل نفسه الذي تعرضه مساحة المركز
+        private async Task<object> MapAppointmentAsync(int appointmentId)
+        {
+            var loaded = await AppointmentMapper.LoadAsync(_context,
+                _context.Appointments.Where(a => a.AppointmentId == appointmentId));
+
+            return AppointmentMapper.Build(
+                loaded.appointments, loaded.centers, loaded.therapists, loaded.services)[0];
         }
 
         // Center and user behind the token, or the error response the caller should return.

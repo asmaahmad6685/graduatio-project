@@ -189,6 +189,32 @@ namespace graduatio_project.DTOs.Center
         public string Text { get; set; } = string.Empty;
     }
 
+    //  إضافة أو تعديل موعد من مساحة المركز
+    public class SaveAppointmentDto
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Choose a patient of this center.")]
+        public int PatientId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Choose a therapist of this center.")]
+        public int TherapistId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Choose a service of this center.")]
+        public int ServiceId { get; set; }
+
+        //  التاريخ بصيغة YYYY-MM-DD
+        [RegularExpression(@"^\d{4}-\d{2}-\d{2}$",
+            ErrorMessage = "Date must be in YYYY-MM-DD format.")]
+        public string Date { get; set; } = string.Empty;
+
+        //  الوقت بصيغة HH:MM بنظام 24 ساعة
+        [RegularExpression(@"^([01]\d|2[0-3]):[0-5]\d$",
+            ErrorMessage = "Time must be in HH:MM 24-hour format.")]
+        public string Time { get; set; } = string.Empty;
+
+        [MaxLength(1000)]
+        public string? Note { get; set; }
+    }
+
     //  تعديل ملف معالج من مساحة المركز
     public class UpdateTherapistDto
     {

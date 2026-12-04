@@ -1736,8 +1736,17 @@ namespace graduatio_project.Controllers
             if (service == null)
                 return ApiError.NotFound("not_found", "Service not found.");
 
-            if (dto.EndDateTime <= dto.StartDateTime)
-                return ApiError.BadRequest("invalid_time", "EndDateTime must be after StartDateTime.");
+            var startDateTime = dto.StartDateTime;
+            if (startDateTime == default)
+                return ApiError.Validation(new Dictionary<string, string[]>
+                {
+                    ["StartDateTime"] = new[] { "Choose a valid date and time." }
+                }, "Choose a valid date and time.");
+
+            //  الواجهة ترسل بداية الموعد فقط، ونحسب النهاية من مدة الخدمة
+            var endDateTime = dto.EndDateTime > startDateTime
+                ? dto.EndDateTime
+                : startDateTime.AddMinutes(service.DurationMinutes);
 
             var appointment = new Appointment
             {
@@ -1745,8 +1754,8 @@ namespace graduatio_project.Controllers
                 CenterId = dto.CenterId,
                 TherapistId = dto.TherapistId,
                 ServiceId = dto.ServiceId,
-                StartDateTime = dto.StartDateTime,
-                EndDateTime = dto.EndDateTime,
+                StartDateTime = startDateTime,
+                EndDateTime = endDateTime,
                 PriceAtBooking = service.Price,
                 PatientNotes = dto.PatientNotes?.Trim(),
                 Status = "Confirmed",  // Admin-created appointments are auto-confirmed
