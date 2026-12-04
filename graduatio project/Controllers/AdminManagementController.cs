@@ -2175,5 +2175,192 @@ namespace graduatio_project.Controllers
             var url = await ImageStorage.SaveAsync(file!, environment);
             return Ok(new { url });
         }
+
+        // ─────────────────────────────────────────────────────────────
+        //  17. SPECIALTY CATALOGUE   /api/admin/specialties
+        // ─────────────────────────────────────────────────────────────
+
+        // One specialty row of the admin catalogue.
+        private static object SpecialtyRow(Specialty s, int services, int therapists) => new
+        {
+            id = s.SpecialtyId.ToString(),
+            nameEnglish = s.NameEnglish,
+            nameArabic = s.NameArabic,
+            descriptionEnglish = s.DescriptionEnglish,
+            descriptionArabic = s.DescriptionArabic,
+            isActive = s.IsActive,
+            services,
+            therapists
+        };
+
+        // Trimmed value, or null when nothing was sent.
+        private static string? TrimmedOrNull(string? value)
+            => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+        // Whether another specialty already uses one of these names.
+        private async Task<bool> SpecialtyNameTaken(string arabic, string? english, int exceptId)
+        {
+            var lowerArabic = arabic.ToLower();
+            var lowerEnglish = english?.ToLower();
+            return await _db.Specialties.AsNoTracking().AnyAsync(s =>
+                s.SpecialtyId != exceptId
+                && (s.NameArabic.ToLower() == lowerArabic
+                    || (lowerEnglish != null && s.NameEnglish != null
+                        && s.NameEnglish.ToLower() == lowerEnglish)));
+        }
+
+        // GET api/admin/specialties: every specialty with the number of services
+        // and therapists that use it.
+        [HttpGet("specialties")]
+        public async Task<IActionResult> GetSpecialties([FromQuery] string? search)
+        {
+            var q = _db.Specialties.AsNoTracking().AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var s = search.Trim().ToLower();
+                q = q.Where(x => x.NameArabic.ToLower().Contains(s)
+                    || (x.NameEnglish != null && x.NameEnglish.ToLower().Contains(s)));
+            }
+
+            var rows = await q
+                .OrderBy(x => x.NameEnglish ?? x.NameArabic)
+                .ToListAsync();
+
+            var ids = rows.Select(x => x.SpecialtyId).ToList();
+
+            var serviceCounts = ids.Count == 0
+                ? new Dictionary<int, int>()
+                : await _db.Services.AsNoTracking()
+                    .Where(x => ids.Contains(x.SpecialtyId))
+                    .GroupBy(x => x.SpecialtyId)
+                    .Select(g => new { id = g.Key, count = g.Count() })
+                    .ToDictionaryAsync(x => x.id, x => x.count);
+
+            var therapistCounts = ids.Count == 0
+                ? new Dictionary<int, int>()
+                : await _db.Therapists.AsNoTracking()
+                    .Where(x => ids.Contains(x.SpecialtyId))
+                    .GroupBy(x => x.SpecialtyId)
+                    .Select(g => new { id = g.Key, count = g.Count() })
+                    .ToDictionaryAsync(x => x.id, x => x.count);
+
+            var items = rows.Select(x => SpecialtyRow(
+                x,
+                serviceCounts.TryGetValue(x.SpecialtyId, out var services) ? services : 0,
+                therapistCounts.TryGetValue(x.SpecialtyId, out var therapists) ? therapists : 0)).ToList();
+
+            return Ok(new { items, total = items.Count });
+        }
+
+        // POST api/admin/specialties: adds a specialty to the catalogue.
+        [HttpPost("specialties")]
+        public async Task<IActionResult> CreateSpecialty(AdminSpecialtyDto dto)
+        {
+            var arabic = (dto.NameArabic ?? string.Empty).Trim();
+            var english = TrimmedOrNull(dto.NameEnglish);
+
+            if (arabic.Length == 0)
+            {
+                return ApiError.Validation(new Dictionary<string, string[]>
+                {
+                    ["nameArabic"] = new[] { "Arabic name is required." }
+                });
+            }
+
+            if (await SpecialtyNameTaken(arabic, english, 0))
+            {
+                return ApiError.Conflict("duplicate_specialty", "A specialty with this name already exists.");
+            }
+
+            var specialty = new Specialty
+            {
+                NameArabic = arabic,
+                NameEnglish = english,
+                DescriptionArabic = TrimmedOrNull(dto.DescriptionArabic),
+                DescriptionEnglish = TrimmedOrNull(dto.DescriptionEnglish),
+                IsActive = dto.IsActive
+            };
+            _db.Specialties.Add(specialty);
+            await _db.SaveChangesAsync();
+
+            return StatusCode(201, SpecialtyRow(specialty, 0, 0));
+        }
+
+        // PUT api/admin/specialties/{id}: renames, re-describes or retires a specialty.
+        [HttpPut("specialties/{id:int}")]
+        public async Task<IActionResult> UpdateSpecialty(int id, AdminSpecialtyDto dto)
+        {
+            var specialty = await _db.Specialties.FirstOrDefaultAsync(s => s.SpecialtyId == id);
+            if (specialty == null)
+            {
+                return ApiError.NotFound("not_found", "Specialty not found.");
+            }
+
+            var arabic = (dto.NameArabic ?? string.Empty).Trim();
+            var english = TrimmedOrNull(dto.NameEnglish);
+
+            if (arabic.Length == 0)
+            {
+                return ApiError.Validation(new Dictionary<string, string[]>
+                {
+                    ["nameArabic"] = new[] { "Arabic name is required." }
+                });
+            }
+
+            if (await SpecialtyNameTaken(arabic, english, id))
+            {
+                return ApiError.Conflict("duplicate_specialty", "A specialty with this name already exists.");
+            }
+
+            specialty.NameArabic = arabic;
+            specialty.NameEnglish = english;
+            specialty.DescriptionArabic = TrimmedOrNull(dto.DescriptionArabic);
+            specialty.DescriptionEnglish = TrimmedOrNull(dto.DescriptionEnglish);
+            specialty.IsActive = dto.IsActive;
+            await _db.SaveChangesAsync();
+
+            var services = await _db.Services.AsNoTracking().CountAsync(s => s.SpecialtyId == id);
+            var therapists = await _db.Therapists.AsNoTracking().CountAsync(t => t.SpecialtyId == id);
+            return Ok(SpecialtyRow(specialty, services, therapists));
+        }
+
+        // DELETE api/admin/specialties/{id}: removes an unused specialty. Rows that
+        // services, therapists or assessments already point at are restricted by the
+        // foreign keys, so those specialties have to be deactivated instead.
+        [HttpDelete("specialties/{id:int}")]
+        public async Task<IActionResult> DeleteSpecialty(int id)
+        {
+            var specialty = await _db.Specialties.FirstOrDefaultAsync(s => s.SpecialtyId == id);
+            if (specialty == null)
+            {
+                return ApiError.NotFound("not_found", "Specialty not found.");
+            }
+
+            var services = await _db.Services.AsNoTracking().CountAsync(s => s.SpecialtyId == id);
+            var therapists = await _db.Therapists.AsNoTracking().CountAsync(t => t.SpecialtyId == id);
+            var options = await _db.AssessmentOptions.AsNoTracking().CountAsync(o => o.SpecialtyId == id);
+            var assessments = await _db.Assessments.AsNoTracking().CountAsync(a => a.SuggestedSpecialtyId == id);
+
+            if (services + therapists + options + assessments > 0)
+            {
+                return ApiError.Conflict("specialtyInUse",
+                    "This specialty is still used by services, therapists or assessments.");
+            }
+
+            _db.Specialties.Remove(specialty);
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // A record created between the check and the delete keeps the row.
+                return ApiError.Conflict("specialtyInUse",
+                    "This specialty is still used by services, therapists or assessments.");
+            }
+
+            return Ok(new { id = id.ToString(), deleted = true });
+        }
     }
 }

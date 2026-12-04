@@ -175,6 +175,25 @@ namespace graduatio_project.DTOs.Admin
         public string? Reason { get; set; }
     }
 
+    // POST /api/admin/specialties
+    // PUT  /api/admin/specialties/{id}
+    public class AdminSpecialtyDto
+    {
+        [Required, MaxLength(150)]
+        public string NameArabic { get; set; } = string.Empty;
+
+        [MaxLength(150)]
+        public string? NameEnglish { get; set; }
+
+        [MaxLength(1000)]
+        public string? DescriptionArabic { get; set; }
+
+        [MaxLength(1000)]
+        public string? DescriptionEnglish { get; set; }
+
+        public bool IsActive { get; set; } = true;
+    }
+
     // PUT /api/admin/settings
     public class AdminSettingsDto
     {
