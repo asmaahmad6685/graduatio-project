@@ -659,6 +659,72 @@ namespace graduatio_project.Controllers
             });
         }
 
+        // DELETE api/center/workspace/services/{serviceId}: removes one service.
+        //  الموعد المفتوح يمنع الحذف حتى يُكمل أو يُلغى، والمواعيد المنتهية
+        //  تُحذف مع الخدمة لأن موعد الحجز يشير إليها ولا يمكن أن يبقى بلا خدمة.
+        [HttpDelete("workspace/services/{serviceId:int}")]
+        public async Task<IActionResult> DeleteService(int serviceId)
+        {
+            var resolved = await ResolveCenterAsync();
+            if (resolved.error != null)
+            {
+                return resolved.error;
+            }
+
+            var service = await _context.Services
+                .FirstOrDefaultAsync(s => s.ServiceId == serviceId
+                    && s.CenterId == resolved.center!.CenterId);
+
+            if (service == null)
+            {
+                return ApiError.NotFound("not_found", "Service not found.");
+            }
+
+            var appointments = await _context.Appointments
+                .Where(a => a.ServiceId == serviceId)
+                .ToListAsync();
+
+            var open = appointments.Count(a =>
+                a.Status != "Completed" && a.Status != "Cancelled" && a.Status != "Rejected");
+            if (open > 0)
+            {
+                var message = $"This service still has {open} open appointment(s). " +
+                    "Complete or cancel them first.";
+                //  العدد يرافق الرسالة حتى تُظهر الواجهة السبب بالأرقام
+                return ApiError.Conflict("serviceHasAppointments", message,
+                    new { count = open });
+            }
+
+            var appointmentIds = appointments.Select(a => a.AppointmentId).ToList();
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            if (appointmentIds.Count > 0)
+            {
+                await _context.Reviews
+                    .Where(r => appointmentIds.Contains(r.AppointmentId))
+                    .ExecuteDeleteAsync();
+                await _context.AppointmentStatusHistories
+                    .Where(h => appointmentIds.Contains(h.AppointmentId))
+                    .ExecuteDeleteAsync();
+                await _context.Appointments
+                    .Where(a => appointmentIds.Contains(a.AppointmentId))
+                    .ExecuteDeleteAsync();
+            }
+
+            //  روابط المعالجين بالخدمة تُزال حتى لا يبقى ربط بلا خدمة
+            await _context.TherapistServices
+                .Where(x => x.ServiceId == serviceId)
+                .ExecuteDeleteAsync();
+
+            _context.Services.Remove(service);
+            await _context.SaveChangesAsync();
+
+            await transaction.CommitAsync();
+
+            return NoContent();
+        }
+
         // PUT api/center/workspace/therapists/{therapistId}: updates one therapist's professional fields.
         [HttpPut("workspace/therapists/{therapistId:int}")]
         public async Task<IActionResult> UpdateTherapist(int therapistId, UpdateTherapistDto dto)

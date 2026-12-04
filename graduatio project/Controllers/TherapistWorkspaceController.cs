@@ -171,7 +171,12 @@ namespace graduatio_project.Controllers
                 {
                     id = s.ServiceId.ToString(),
                     name = CenterMapper.Pick(s.NameEnglish, s.NameArabic),
+                    nameEnglish = s.NameEnglish,
+                    nameArabic = s.NameArabic,
                     description = CenterMapper.Pick(s.DescriptionEnglish, s.DescriptionArabic),
+                    //  الوصف العربي منفصل حتى تغيّر الواجهة لغتها دون فقدانه
+                    descriptionEnglish = s.DescriptionEnglish,
+                    descriptionArabic = s.DescriptionArabic,
                     price = s.Price,
                     duration = s.DurationMinutes,
                     isActive = s.IsActive
@@ -207,6 +212,11 @@ namespace graduatio_project.Controllers
                     patientId = c.PatientId.ToString(),
                     patientName = c.Patient?.FullName,
                     patientImage = c.Patient?.ProfileImageUrl,
+                    //  الطرف الآخر هنا هو المريض، لكن الواجهة تحتاج معرف
+                    //  المعالج وصورته أيضًا لتضع صورته على رسائله المرسلة
+                    therapistId = c.TherapistId.ToString(),
+                    therapistName = therapist.FullName,
+                    therapistImage = therapist.ProfileImageUrl,
                     lastMessage = conversationMessages
                         .LastOrDefault(m => m.ConversationId == c.ConversationId)?.MessageText,
                     unreadCount = conversationMessages.Count(m =>

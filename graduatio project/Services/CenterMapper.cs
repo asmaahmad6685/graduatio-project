@@ -138,7 +138,13 @@ namespace graduatio_project.Services
                     {
                         id = s.ServiceId.ToString(),
                         name = Pick(s.NameEnglish, s.NameArabic),
+                        //  الاسم والوصف بالعربية يعودان منفصلين حتى تعرض البطاقة
+                        //  النسخة المطابقة للغة الواجهة
+                        nameEnglish = s.NameEnglish,
+                        nameArabic = s.NameArabic,
                         description = Pick(s.DescriptionEnglish, s.DescriptionArabic),
+                        descriptionEnglish = s.DescriptionEnglish,
+                        descriptionArabic = s.DescriptionArabic,
                         price = s.Price,
                         duration = s.DurationMinutes,
                         imageUrl = s.ImageUrl,

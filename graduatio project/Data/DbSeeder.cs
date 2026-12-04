@@ -66,8 +66,7 @@ namespace graduatio_project.Data
                     UserId = patientUser.UserId,
                     FullName = "Sara Nablus",
                     Gender = "female",
-                    DateOfBirth = new DateOnly(1996, 4, 12),
-                    ProfileImageUrl = "https://i.pravatar.cc/160?img=47"
+                    DateOfBirth = new DateOnly(1996, 4, 12)
                 };
                 context.Patients.Add(patient);
             }
@@ -426,7 +425,6 @@ namespace graduatio_project.Data
                 SpecialtyId = specialty.SpecialtyId,
                 FullName = fullName,
                 Bio = bio,
-                ProfileImageUrl = $"https://i.pravatar.cc/240?u={email}",
                 YearsOfExperience = years,
                 Qualifications = qualifications,
                 Languages = languages,
