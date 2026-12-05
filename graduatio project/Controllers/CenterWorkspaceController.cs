@@ -27,18 +27,21 @@ namespace graduatio_project.Controllers
         private readonly IWebHostEnvironment _environment;
         private readonly PasswordService _passwordService;
         private readonly NotificationService _notifications;
+        private readonly SchedulingClock _clock;
 
         // Wires the database, file storage and services the center workspace calls.
         public CenterWorkspaceController(
             ApplicationDbContext context,
             IWebHostEnvironment environment,
             PasswordService passwordService,
-            NotificationService notifications)
+            NotificationService notifications,
+            SchedulingClock clock)
         {
             _context = context;
             _environment = environment;
             _passwordService = passwordService;
             _notifications = notifications;
+            _clock = clock;
         }
 
         // GET api/center/workspace: profile, staff, patients, services and appointments of the center.
@@ -95,6 +98,12 @@ namespace graduatio_project.Controllers
 
             var appointmentCounts = appointmentRows
                 .GroupBy(a => a.PatientId)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            //  الجلسات المكتملة لكل معالج تظهر في بطاقة قائمة المعالجين
+            var completedSessionsByTherapist = appointmentRows
+                .Where(a => a.Status == "Completed")
+                .GroupBy(a => a.TherapistId)
                 .ToDictionary(g => g.Key, g => g.Count());
 
             //  قائمة التخصصات النشطة: نماذج الإضافة تحتاجها لاختيار تخصص الخدمة
@@ -155,7 +164,9 @@ namespace graduatio_project.Controllers
                     .OrderBy(m => m.SentAt)
                     .ToListAsync();
 
-            var todayLocal = DateTime.Now.Date;
+            //  تواريخ المواعيد مخزّنة بتوقيت Asia/Hebron، فيجب أن يكون "اليوم"
+            //  من نفس التوقيت لا من توقيت خادم التشغيل
+            var todayLocal = _clock.Now.Date;
             var todayRows = loaded.appointments
                 .Where(a => a.StartDateTime.Date == todayLocal)
                 .OrderBy(a => a.StartDateTime)
@@ -195,6 +206,9 @@ namespace graduatio_project.Controllers
                     languages = t.Languages,
                     availability = t.IsAvailable && t.IsActive ? "available" : "unavailable",
                     isActive = t.IsActive,
+                    completedSessions = completedSessionsByTherapist.TryGetValue(t.TherapistId, out var completed)
+                        ? completed
+                        : 0,
                     serviceIds = therapistServiceIds.TryGetValue(t.TherapistId, out var ids)
                         ? ids
                         : new List<string>()
@@ -1386,7 +1400,7 @@ namespace graduatio_project.Controllers
                 return (default, default, null, ApiError.Validation(errors));
             }
 
-            if (day < DateOnly.FromDateTime(DateTime.Now))
+            if (day < DateOnly.FromDateTime(_clock.Now))
             {
                 return (default, default, null, ApiError.Validation(
                     new Dictionary<string, string[]>
