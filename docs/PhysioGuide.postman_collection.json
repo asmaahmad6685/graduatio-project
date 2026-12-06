@@ -192,6 +192,16 @@
       "type": "string"
     },
     {
+      "key": "centerAppointmentId",
+      "value": "999999",
+      "type": "string"
+    },
+    {
+      "key": "createdSpecialtyId",
+      "value": "999999",
+      "type": "string"
+    },
+    {
       "key": "createdPatientId",
       "value": "999999",
       "type": "string"
@@ -2300,6 +2310,46 @@
           ]
         },
         {
+          "name": "Delete service",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/center/workspace/services/{{createdServiceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "center",
+                "workspace",
+                "services",
+                "{{createdServiceId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [204,400,404,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Deletes the service created earlier. A service that still has an open appointment is refused with 409."
+        },
+        {
           "name": "Update therapist",
           "request": {
             "method": "PUT",
@@ -2571,6 +2621,120 @@
               }
             }
           ]
+        },
+        {
+          "name": "Create appointment for patient",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/center/workspace/appointments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "center",
+                "workspace",
+                "appointments"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{patientId}},\n  \"therapistId\": {{therapistId}},\n  \"serviceId\": {{serviceId}},\n  \"date\": \"{{futureDate}}\",\n  \"time\": \"{{slotTime}}\",\n  \"note\": \"Postman center booking\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [201,400,404,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  try {",
+                  "    const body = pm.response.json();",
+                  "    const value = body.id;",
+                  "    if (value !== undefined && value !== null && value !== \"\") pm.collectionVariables.set(\"centerAppointmentId\", String(value));",
+                  "  } catch (error) { /* no JSON body */ }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Books an appointment for one of the center's patients. 409 means the slot or the therapist is already taken."
+        },
+        {
+          "name": "Update appointment (center)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/center/workspace/appointments/{{centerAppointmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "center",
+                "workspace",
+                "appointments",
+                "{{centerAppointmentId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{patientId}},\n  \"therapistId\": {{therapistId}},\n  \"serviceId\": {{serviceId}},\n  \"date\": \"{{futureDate}}\",\n  \"time\": \"{{slotTime}}\",\n  \"note\": \"Postman center booking updated\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [200,400,404,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Moves the appointment created above to another patient, therapist, service or slot. A finished appointment is refused with 409."
         },
         {
           "name": "Reply to review",
@@ -5311,6 +5475,201 @@
             }
           ],
           "description": "Select an image file in the form-data tab before sending."
+        },
+        {
+          "name": "List specialties",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/specialties?search=",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "specialties"
+              ],
+              "query": [
+                {
+                  "key": "search",
+                  "value": ""
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [200];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Specialty catalogue with the number of services and therapists that use each row."
+        },
+        {
+          "name": "Create specialty",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/specialties",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "specialties"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameArabic\": \"تخصص بوستمان\",\n  \"nameEnglish\": \"Postman Specialty\",\n  \"descriptionArabic\": \"\",\n  \"descriptionEnglish\": \"Created by the Postman collection\",\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [201,400,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}",
+                  "if (pm.response.code >= 200 && pm.response.code < 300) {",
+                  "  try {",
+                  "    const body = pm.response.json();",
+                  "    const value = body.id;",
+                  "    if (value !== undefined && value !== null && value !== \"\") pm.collectionVariables.set(\"createdSpecialtyId\", String(value));",
+                  "  } catch (error) { /* no JSON body */ }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Adds a specialty to the catalogue and saves createdSpecialtyId for the update and delete below."
+        },
+        {
+          "name": "Update specialty",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/specialties/{{createdSpecialtyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "specialties",
+                "{{createdSpecialtyId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nameArabic\": \"تخصص بوستمان\",\n  \"nameEnglish\": \"Postman Specialty Updated\",\n  \"descriptionArabic\": \"\",\n  \"descriptionEnglish\": \"Updated by the Postman collection\",\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [200,400,404,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Renames, re-describes or retires the specialty created above."
+        },
+        {
+          "name": "Delete specialty (throwaway)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/specialties/{{createdSpecialtyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "specialties",
+                "{{createdSpecialtyId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const expected = [200,404,409];",
+                  "pm.test(pm.info.requestName + \": status is \" + expected.join(\" / \"), function () {",
+                  "  pm.expect(expected).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code !== 204 && (pm.response.headers.get(\"Content-Type\") || \"\").includes(\"application/json\")) {",
+                  "  pm.test(pm.info.requestName + \": body is valid JSON\", function () {",
+                  "    pm.expect(function () { pm.response.json(); }).to.not.throw();",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "description": "Removes the specialty created above. A specialty still used by services, therapists or assessments is refused with 409."
         }
       ]
     },
