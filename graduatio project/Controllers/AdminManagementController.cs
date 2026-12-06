@@ -104,6 +104,8 @@ namespace graduatio_project.Controllers
             var yearEnd = yearStart.AddYears(1);
             var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
             var lastMonthStart = monthStart.AddMonths(-1);
+            //  الشهر السابق يُقارن بنفس عدد أيام الشهر الحالي حتى الآن، لا بالشهر كاملًا
+            var lastMonthEnd = EquivalentMonthCutoff(now, lastMonthStart);
 
             //  الأرقام الرئيسية: عدّ حقيقي من الجداول وليس قيمًا ثابتة
             var activeCenters = await _db.Centers.CountAsync(c => c.Status == "Approved");
@@ -135,24 +137,31 @@ namespace graduatio_project.Controllers
 
             //  نسبة التغيّر = إضافات هذا الشهر مقابل الشهر السابق
             var centersThisMonth = await _db.Centers.CountAsync(c =>
-                c.Status == "Approved" && c.ApprovedAt >= monthStart);
+                c.Status == "Approved" && c.ApprovedAt >= monthStart && c.ApprovedAt < now);
             var centersLastMonth = await _db.Centers.CountAsync(c =>
-                c.Status == "Approved" && c.ApprovedAt >= lastMonthStart && c.ApprovedAt < monthStart);
+                c.Status == "Approved" && c.ApprovedAt >= lastMonthStart && c.ApprovedAt < lastMonthEnd);
 
-            var patientsThisMonth = await _db.Patients.CountAsync(p => p.User.CreatedAt >= monthStart);
+            var patientsThisMonth = await _db.Patients.CountAsync(p =>
+                p.User.CreatedAt >= monthStart && p.User.CreatedAt < now);
             var patientsLastMonth = await _db.Patients.CountAsync(p =>
-                p.User.CreatedAt >= lastMonthStart && p.User.CreatedAt < monthStart);
+                p.User.CreatedAt >= lastMonthStart && p.User.CreatedAt < lastMonthEnd);
 
-            var therapistsThisMonth = await _db.Therapists.CountAsync(t => t.CreatedAt >= monthStart);
+            var therapistsThisMonth = await _db.Therapists.CountAsync(t =>
+                t.CreatedAt >= monthStart && t.CreatedAt < now);
             var therapistsLastMonth = await _db.Therapists.CountAsync(t =>
-                t.CreatedAt >= lastMonthStart && t.CreatedAt < monthStart);
+                t.CreatedAt >= lastMonthStart && t.CreatedAt < lastMonthEnd);
 
-            //  صحة المنصة = نسبة المواعيد المكتملة من المواعيد المحسومة
+            //  نسبة إكمال المواعيد = المكتملة من المواعيد التي حُسم أمرها فعلًا.
+            //  الموعد يُعد محسومًا إذا اكتمل أو أُلغي أو رُفض، أو إذا مضى وقته
+            //  وما زال معلقًا/مؤكدًا: الجلسة التي فات موعدها ولم تُنفَّذ ليست إكمالًا.
+            //  بدون هذا الشرط تصبح النسبة 100% دائمًا لأن كل موعد محسوم مكتمل.
             var completedAppointments = await _db.Appointments.CountAsync(a => a.Status == "Completed");
             var resolvedAppointments = await _db.Appointments.CountAsync(a =>
-                a.Status == "Completed" || a.Status == "Cancelled" || a.Status == "Rejected");
-            var healthPercent = resolvedAppointments == 0
-                ? 0
+                a.Status == "Completed" || a.Status == "Cancelled" || a.Status == "Rejected"
+                || a.EndDateTime < now);
+            //  null عندما لا توجد مواعيد محسومة أصلًا: غياب البيانات ليس 0%
+            int? healthPercent = resolvedAppointments == 0
+                ? (int?)null
                 : (int)Math.Round(completedAppointments * 100d / resolvedAppointments);
 
             //  متوسط زمن مراجعة طلبات المراكز بالساعات
@@ -337,6 +346,27 @@ namespace graduatio_project.Controllers
         //  نسبة التغيّر بين شهرين؛ لا تُعرض عندما لا يوجد أساس للمقارنة
         private static double? ChangePercent(int current, int previous)
             => previous > 0 ? Math.Round((current - previous) * 100d / previous, 1) : null;
+
+        //  نهاية الفترة المكافئة في الشهر السابق: نفس يوم الشهر بنفس وقت اليوم،
+        //  أو آخر يوم في الشهر السابق عندما لا يوجد ذلك اليوم (مثل 31 مقابل 28/29).
+        private static DateTime EquivalentMonthCutoff(DateTime now, DateTime previousMonthStart)
+        {
+            var daysInPreviousMonth =
+                DateTime.DaysInMonth(previousMonthStart.Year, previousMonthStart.Month);
+
+            //  الشهر السابق أقصر من يوم الشهر الحالي: تُقارن كل أيامه
+            if (now.Day > daysInPreviousMonth)
+                return previousMonthStart.AddDays(daysInPreviousMonth);
+
+            return new DateTime(
+                previousMonthStart.Year,
+                previousMonthStart.Month,
+                now.Day,
+                0,
+                0,
+                0,
+                DateTimeKind.Utc).Add(now.TimeOfDay);
+        }
 
         // ─────────────────────────────────────────────────────────────
         //  1b. ACTIVITY LOG   GET /api/admin/activity?page=&pageSize=
