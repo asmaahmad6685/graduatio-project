@@ -49,6 +49,13 @@ namespace graduatio_project.Services
 
             var therapistIds = therapists.Select(t => t.TherapistId).ToList();
 
+            //  عدد المواعيد المكتملة لكل معالج، يظهر في ملفه أمام المرضى
+            var completedByTherapist = await context.Appointments.AsNoTracking()
+                .Where(a => therapistIds.Contains(a.TherapistId) && a.Status == "Completed")
+                .GroupBy(a => a.TherapistId)
+                .Select(g => new { TherapistId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.TherapistId, x => x.Count);
+
             var links = await context.TherapistServices.AsNoTracking()
                 .Where(x => therapistIds.Contains(x.TherapistId))
                 .ToListAsync();
@@ -167,6 +174,9 @@ namespace graduatio_project.Services
                         rating = therapistRatings.TryGetValue(t.TherapistId, out var tr)
                             ? tr
                             : (double?)null,
+                        completedSessions = completedByTherapist.TryGetValue(t.TherapistId, out var sessions)
+                            ? sessions
+                            : 0,
                         serviceIds = links
                             .Where(l => l.TherapistId == t.TherapistId)
                             .Select(l => l.ServiceId.ToString())

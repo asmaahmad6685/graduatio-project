@@ -106,6 +106,18 @@ namespace graduatio_project.Controllers
                 .GroupBy(a => a.PatientId)
                 .ToDictionary(g => g.Key, g => g.Count());
 
+            //  ملف المعالج يعرض عدد المواعيد المكتملة ومتوسط تقييم المرضى
+            var completedAppointments = loaded.appointments
+                .Count(a => string.Equals(a.Status, "Completed", StringComparison.OrdinalIgnoreCase));
+
+            var visibleReviews = _context.Reviews.AsNoTracking()
+                .Where(r => r.IsVisible && r.Appointment.TherapistId == therapistId);
+
+            var reviewCount = await visibleReviews.CountAsync();
+            var therapistRating = reviewCount == 0
+                ? 0d
+                : Math.Round(await visibleReviews.AverageAsync(r => (double)r.Rating), 1);
+
             var notifications = await _context.Notifications.AsNoTracking()
                 .Where(n => n.UserId == user.UserId)
                 .OrderByDescending(n => n.CreatedAt)
@@ -151,6 +163,8 @@ namespace graduatio_project.Controllers
                         ? null
                         : CenterMapper.Pick(specialty.NameEnglish, specialty.NameArabic),
                     experience = therapist.YearsOfExperience ?? 0,
+                    rating = therapistRating,
+                    completedSessions = completedAppointments,
                     credentials = therapist.Qualifications,
                     languages = therapist.Languages,
                     availability = therapist.IsAvailable && therapist.IsActive
