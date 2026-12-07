@@ -134,6 +134,10 @@ namespace graduatio_project.DTOs.Admin
         [MaxLength(30)]
         public string? Status { get; set; }
 
+        //  سبب الإلغاء أو الرفض الذي يقرأه المعالج والمريض في الإشعار
+        [MaxLength(500)]
+        public string? Reason { get; set; }
+
         [MaxLength(1000)]
         public string? PatientNotes { get; set; }
     }

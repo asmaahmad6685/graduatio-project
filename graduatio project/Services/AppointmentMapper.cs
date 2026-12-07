@@ -32,6 +32,10 @@ namespace graduatio_project.Services
                     date = a.StartDateTime.ToString("yyyy-MM-dd"),
                     time = a.StartDateTime.ToString("HH:mm"),
                     status = a.Status.ToLowerInvariant(),
+                    //  سبب الإلغاء كما كتبه المركز أو الأدمن — يظهر في شاشات
+                    //  المريض والمعالج والمركز والأدمن
+                    cancellationReason = a.CancellationReason,
+                    rejectionReason = a.RejectionReason,
                     duration = (int)Math.Round((a.EndDateTime - a.StartDateTime).TotalMinutes),
                     therapistImage = therapist?.ProfileImageUrl,
                     therapistAvailable = therapist?.IsAvailable ?? false,

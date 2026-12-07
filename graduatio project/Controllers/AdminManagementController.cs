@@ -1856,6 +1856,8 @@ namespace graduatio_project.Controllers
             if (appointment.EndDateTime <= appointment.StartDateTime)
                 return ApiError.BadRequest("invalid_time", "EndDateTime must be after StartDateTime.");
 
+            var previousStatus = appointment.Status;
+
             if (!string.IsNullOrWhiteSpace(dto.Status))
             {
                 var s = dto.Status.Trim().ToLowerInvariant();
@@ -1876,6 +1878,12 @@ namespace graduatio_project.Controllers
                         ChangedAt = DateTime.UtcNow
                     });
                     appointment.Status = stored;
+
+                    //  السبب الذي يكتبه الأدمن يُخزَّن مع الإلغاء أو الرفض
+                    //  ليقرأه المعالج والمريض في الإشعار
+                    var reason = string.IsNullOrWhiteSpace(dto.Reason) ? null : dto.Reason.Trim();
+                    appointment.CancellationReason = stored == "Cancelled" ? reason : null;
+                    appointment.RejectionReason = stored == "Rejected" ? reason : null;
                 }
             }
 
@@ -1886,6 +1894,37 @@ namespace graduatio_project.Controllers
 
             appointment.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync();
+
+            //  المريض والمعالج يعلمان بالإلغاء أو الرفض ومعهما السبب المكتوب
+            if (!string.IsNullOrWhiteSpace(dto.Status)
+                && !string.Equals(previousStatus, appointment.Status, StringComparison.OrdinalIgnoreCase)
+                && (appointment.Status == "Cancelled" || appointment.Status == "Rejected"))
+            {
+                var reasonNote = string.IsNullOrWhiteSpace(dto.Reason)
+                    ? string.Empty
+                    : $" Reason: {dto.Reason.Trim()}";
+                var patientUserId = await _db.Patients.AsNoTracking()
+                    .Where(p => p.PatientId == appointment.PatientId)
+                    .Select(p => p.UserId)
+                    .FirstOrDefaultAsync();
+                var therapistUserId = await _db.Therapists.AsNoTracking()
+                    .Where(t => t.TherapistId == appointment.TherapistId)
+                    .Select(t => t.UserId)
+                    .FirstOrDefaultAsync();
+
+                await _notifications.NotifyAsync(
+                    patientUserId,
+                    "appointment",
+                    "Appointment update",
+                    $"Your appointment is now {appointment.Status}.{reasonNote}",
+                    appointment.AppointmentId);
+                await _notifications.NotifyAsync(
+                    therapistUserId,
+                    "appointmentChange",
+                    "Appointment update",
+                    $"An appointment is now {appointment.Status}.{reasonNote}",
+                    appointment.AppointmentId);
+            }
 
             var patientName = await _db.Patients.AsNoTracking()
                 .Where(p => p.PatientId == appointment.PatientId)

@@ -1101,17 +1101,22 @@ namespace graduatio_project.Controllers
                     .Select(t => t.UserId)
                     .FirstOrDefaultAsync();
 
+                //  سبب الإلغاء يُرفق بنص الإشعار حتى يقرأه المعالج والمريض فورًا
+                var reasonNote = string.IsNullOrWhiteSpace(appointment.CancellationReason)
+                    ? string.Empty
+                    : $" Reason: {appointment.CancellationReason}";
+
                 await _notifications.NotifyAsync(
                     patientUserId,
                     "appointment",
                     "Appointment update",
-                    $"Your appointment is now {appointment.Status}.",
+                    $"Your appointment is now {appointment.Status}.{reasonNote}",
                     appointment.AppointmentId);
                 await _notifications.NotifyAsync(
                     therapistUserId,
                     "appointmentChange",
                     "Appointment update",
-                    $"An appointment is now {appointment.Status}.",
+                    $"An appointment is now {appointment.Status}.{reasonNote}",
                     appointment.AppointmentId);
 
                 if (appointment.Status == "Cancelled")
@@ -1119,7 +1124,7 @@ namespace graduatio_project.Controllers
                     await _notifications.NotifyAdminsAsync(
                         "appointmentCancelled",
                         "Appointment cancelled",
-                        "An appointment was cancelled.",
+                        $"An appointment was cancelled.{reasonNote}",
                         appointment.AppointmentId);
                 }
             }
