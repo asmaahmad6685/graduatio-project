@@ -5,7 +5,7 @@ namespace graduatio_project.Services;
 public static class AssessmentCatalog
 {
     public const int MaxOtherDescriptionLength = 500;
-    public const string Disclaimer = "This assessment is for guidance only and does not provide a medical diagnosis or replace evaluation by a qualified healthcare professional.";
+    public const string Disclaimer = "This assessment is not a final check or a medical diagnosis. It is only general advice based on the answers you gave. It does not provide a medical diagnosis or replace evaluation by a qualified healthcare professional. A qualified physiotherapist or doctor must check your condition before any treatment. If your symptoms are severe or get worse, seek medical care right away.";
 
     // API codes are independent of SQL identity values. Fixed bilingual text maps
     // these definitions onto the existing schema without additional columns.
