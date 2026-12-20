@@ -18,12 +18,15 @@ namespace graduatio_project.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly NotificationService _notifications;
+        private readonly SchedulingWriteCoordinator _writes;
 
-        // Wires the database and the notification service used by patient booking.
-        public AppointmentsController(ApplicationDbContext context, NotificationService notifications)
+        // Wires the database, the notification service and the scheduling write lock used by patient booking.
+        public AppointmentsController(ApplicationDbContext context, NotificationService notifications,
+            SchedulingWriteCoordinator writes)
         {
             _context = context;
             _notifications = notifications;
+            _writes = writes;
         }
 
         // POST api/appointments/request: patient booking; checks the slot, books it and notifies the center.
@@ -88,40 +91,72 @@ namespace graduatio_project.Controllers
                     "That time slot is not available.");
             }
 
-            //  نعيد تشغيل حساب المواعيد المتاحة نفسها بالضبط
-            var available = await BookingRules.IsSlotAvailableAsync(
-                _context, dto.CenterId, dto.TherapistId, dto.ServiceId, day, time, now);
+            var duration = target.Service.DurationMinutes > 0 ? target.Service.DurationMinutes : 30;
+            var end = start.AddMinutes(duration);
+            Appointment? appointment = null;
+            AppointmentConflictRules.Conflict? conflict = null;
 
-            if (!available)
+            try
             {
-                return ApiError.Conflict("slot_unavailable",
-                    "That time slot is no longer available.");
+                await _writes.ExecuteAsync([dto.TherapistId], [patient.PatientId], async () =>
+                {
+                    //  منع أي تداخل للمعالج أو لنفس المريض حتى لو تغيّر الحجز بين القراءة والحفظ
+                    conflict = await AppointmentConflictRules.FindAsync(
+                        _context, patient.PatientId, dto.TherapistId, start, end);
+                    if (conflict != null)
+                    {
+                        return false;
+                    }
+
+                    //  نعيد تشغيل حساب المواعيد المتاحة نفسها بالضبط
+                    var available = await BookingRules.IsSlotAvailableAsync(
+                        _context, dto.CenterId, dto.TherapistId, dto.ServiceId, day, time, now);
+
+                    if (!available)
+                    {
+                        conflict = new AppointmentConflictRules.Conflict("slot_unavailable",
+                            "That time slot is no longer available.");
+                        return false;
+                    }
+
+                    appointment = new Appointment
+                    {
+                        PatientId = patient.PatientId,
+                        CenterId = target.Center.CenterId,
+                        TherapistId = target.Therapist.TherapistId,
+                        ServiceId = target.Service.ServiceId,
+                        StartDateTime = start,
+                        EndDateTime = end,
+                        PriceAtBooking = target.Service.Price,
+                        Status = "Pending",
+                        PatientNotes = dto.Notes,
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    _context.Appointments.Add(appointment);
+                    await _context.SaveChangesAsync();
+                    return true;
+                });
+            }
+            catch (SchedulingConflictException exception)
+            {
+                return ApiError.Conflict("slot_unavailable", exception.Message);
             }
 
-            var appointment = new Appointment
+            if (conflict != null)
             {
-                PatientId = patient.PatientId,
-                CenterId = target.Center.CenterId,
-                TherapistId = target.Therapist.TherapistId,
-                ServiceId = target.Service.ServiceId,
-                StartDateTime = start,
-                EndDateTime = start.AddMinutes(target.Service.DurationMinutes),
-                PriceAtBooking = target.Service.Price,
-                Status = "Pending",
-                PatientNotes = dto.Notes,
-                CreatedAt = DateTime.UtcNow
-            };
+                return ApiError.Conflict(conflict.Code, conflict.Message);
+            }
 
-            _context.Appointments.Add(appointment);
-            await _context.SaveChangesAsync();
+            var created = appointment!;
 
             //  الجرس: المعالج والمركز يُعلمون بطلب الموعد الجديد
             var therapistUserId = await _context.Therapists.AsNoTracking()
-                .Where(t => t.TherapistId == appointment.TherapistId)
+                .Where(t => t.TherapistId == created.TherapistId)
                 .Select(t => t.UserId)
                 .FirstOrDefaultAsync();
             var centerUserId = await _context.Centers.AsNoTracking()
-                .Where(c => c.CenterId == appointment.CenterId)
+                .Where(c => c.CenterId == created.CenterId)
                 .Select(c => c.UserId)
                 .FirstOrDefaultAsync();
             await _notifications.NotifyAsync(
@@ -129,13 +164,13 @@ namespace graduatio_project.Controllers
                 "appointmentRequest",
                 "New appointment request",
                 $"A patient requested an appointment on {day:yyyy-MM-dd} at {time:HH:mm}.",
-                appointment.AppointmentId);
+                created.AppointmentId);
 
             var payload = AppointmentMapper.Build(
-                new[] { appointment },
-                new Dictionary<int, Center> { [appointment.CenterId] = target.Center },
-                new Dictionary<int, Therapist> { [appointment.TherapistId] = target.Therapist },
-                new Dictionary<int, Service> { [appointment.ServiceId] = target.Service });
+                new[] { created },
+                new Dictionary<int, Center> { [created.CenterId] = target.Center },
+                new Dictionary<int, Therapist> { [created.TherapistId] = target.Therapist },
+                new Dictionary<int, Service> { [created.ServiceId] = target.Service });
 
             return StatusCode(StatusCodes.Status201Created, payload[0]);
         }

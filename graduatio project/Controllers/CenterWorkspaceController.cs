@@ -28,6 +28,7 @@ namespace graduatio_project.Controllers
         private readonly PasswordService _passwordService;
         private readonly NotificationService _notifications;
         private readonly SchedulingClock _clock;
+        private readonly SchedulingWriteCoordinator _writes;
 
         // Wires the database, file storage and services the center workspace calls.
         public CenterWorkspaceController(
@@ -35,13 +36,15 @@ namespace graduatio_project.Controllers
             IWebHostEnvironment environment,
             PasswordService passwordService,
             NotificationService notifications,
-            SchedulingClock clock)
+            SchedulingClock clock,
+            SchedulingWriteCoordinator writes)
         {
             _context = context;
             _environment = environment;
             _passwordService = passwordService;
             _notifications = notifications;
             _clock = clock;
+            _writes = writes;
         }
 
         // GET api/center/workspace: profile, staff, patients, services and appointments of the center.
@@ -1148,31 +1151,51 @@ namespace graduatio_project.Controllers
             }
 
             var centerId = resolved.center!.CenterId;
-            var prepared = await PrepareAppointmentAsync(centerId, dto, null);
-            if (prepared.error != null)
+            Appointment? appointment = null;
+            IActionResult? error = null;
+
+            try
             {
-                return prepared.error;
+                await _writes.ExecuteAsync([dto.TherapistId], [dto.PatientId], async () =>
+                {
+                    var prepared = await PrepareAppointmentAsync(centerId, dto, null);
+                    if (prepared.error != null)
+                    {
+                        error = prepared.error;
+                        return false;
+                    }
+
+                    appointment = new Appointment
+                    {
+                        PatientId = dto.PatientId,
+                        CenterId = centerId,
+                        TherapistId = dto.TherapistId,
+                        ServiceId = dto.ServiceId,
+                        StartDateTime = prepared.start,
+                        EndDateTime = prepared.end,
+                        PriceAtBooking = prepared.service!.Price,
+                        PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim(),
+                        Status = "Confirmed",
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    _context.Appointments.Add(appointment);
+                    await _context.SaveChangesAsync();
+                    return true;
+                });
+            }
+            catch (SchedulingConflictException exception)
+            {
+                return ApiError.Conflict("slot_unavailable", exception.Message);
             }
 
-            var appointment = new Appointment
+            if (error != null)
             {
-                PatientId = dto.PatientId,
-                CenterId = centerId,
-                TherapistId = dto.TherapistId,
-                ServiceId = dto.ServiceId,
-                StartDateTime = prepared.start,
-                EndDateTime = prepared.end,
-                PriceAtBooking = prepared.service!.Price,
-                PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim(),
-                Status = "Confirmed",
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _context.Appointments.Add(appointment);
-            await _context.SaveChangesAsync();
+                return error;
+            }
 
             return StatusCode(StatusCodes.Status201Created,
-                await MapAppointmentAsync(appointment.AppointmentId));
+                await MapAppointmentAsync(appointment!.AppointmentId));
         }
 
         // PUT api/center/workspace/appointments/{appointmentId:int}: moves an appointment to another patient, therapist, service or slot.
@@ -1186,35 +1209,70 @@ namespace graduatio_project.Controllers
             }
 
             var centerId = resolved.center!.CenterId;
-            var appointment = await _context.Appointments
+            var snapshot = await _context.Appointments.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.AppointmentId == appointmentId
                     && a.CenterId == centerId);
 
-            if (appointment == null)
+            if (snapshot == null)
             {
                 return ApiError.NotFound("not_found", "Appointment not found.");
             }
 
-            if (appointment.Status is "Completed" or "Cancelled")
+            if (snapshot.Status is "Completed" or "Cancelled")
             {
                 return ApiError.Conflict("conflict", "A finished appointment cannot be changed.");
             }
 
-            var prepared = await PrepareAppointmentAsync(centerId, dto, appointmentId);
-            if (prepared.error != null)
+            IActionResult? error = null;
+            try
             {
-                return prepared.error;
+                await _writes.ExecuteAsync(
+                    [snapshot.TherapistId, dto.TherapistId],
+                    [snapshot.PatientId, dto.PatientId],
+                    async () =>
+                    {
+                        var appointment = await _context.Appointments
+                            .FirstOrDefaultAsync(a => a.AppointmentId == appointmentId
+                                && a.CenterId == centerId);
+                        if (appointment == null)
+                        {
+                            error = ApiError.NotFound("not_found", "Appointment not found.");
+                            return false;
+                        }
+                        if (appointment.Status is "Completed" or "Cancelled")
+                        {
+                            error = ApiError.Conflict("conflict", "A finished appointment cannot be changed.");
+                            return false;
+                        }
+
+                        var prepared = await PrepareAppointmentAsync(centerId, dto, appointmentId);
+                        if (prepared.error != null)
+                        {
+                            error = prepared.error;
+                            return false;
+                        }
+
+                        appointment.PatientId = dto.PatientId;
+                        appointment.TherapistId = dto.TherapistId;
+                        appointment.ServiceId = dto.ServiceId;
+                        appointment.StartDateTime = prepared.start;
+                        appointment.EndDateTime = prepared.end;
+                        appointment.PriceAtBooking = prepared.service!.Price;
+                        appointment.PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim();
+
+                        await _context.SaveChangesAsync();
+                        return true;
+                    });
+            }
+            catch (SchedulingConflictException exception)
+            {
+                return ApiError.Conflict("slot_unavailable", exception.Message);
             }
 
-            appointment.PatientId = dto.PatientId;
-            appointment.TherapistId = dto.TherapistId;
-            appointment.ServiceId = dto.ServiceId;
-            appointment.StartDateTime = prepared.start;
-            appointment.EndDateTime = prepared.end;
-            appointment.PriceAtBooking = prepared.service!.Price;
-            appointment.PatientNotes = string.IsNullOrWhiteSpace(dto.Note) ? null : dto.Note.Trim();
-
-            await _context.SaveChangesAsync();
+            if (error != null)
+            {
+                return error;
+            }
 
             return Ok(await MapAppointmentAsync(appointmentId));
         }
@@ -1405,7 +1463,8 @@ namespace graduatio_project.Controllers
                 return (default, default, null, ApiError.Validation(errors));
             }
 
-            if (day < DateOnly.FromDateTime(_clock.Now))
+            var start = day.ToDateTime(time);
+            if (start <= _clock.Now)
             {
                 return (default, default, null, ApiError.Validation(
                     new Dictionary<string, string[]>
@@ -1414,20 +1473,15 @@ namespace graduatio_project.Controllers
                     }));
             }
 
-            var start = day.ToDateTime(time);
-            var end = start.AddMinutes(service!.DurationMinutes);
+            var duration = service!.DurationMinutes > 0 ? service.DurationMinutes : 30;
+            var end = start.AddMinutes(duration);
 
-            var freeStatuses = new[] { "Cancelled", "Rejected" };
-            var clashes = await _context.Appointments.AsNoTracking()
-                .AnyAsync(a => a.AppointmentId != (appointmentId ?? 0)
-                    && !freeStatuses.Contains(a.Status)
-                    && (a.TherapistId == dto.TherapistId || a.PatientId == dto.PatientId)
-                    && a.StartDateTime < end && start < a.EndDateTime);
+            var conflict = await AppointmentConflictRules.FindAsync(
+                _context, dto.PatientId, dto.TherapistId, start, end, appointmentId);
 
-            if (clashes)
+            if (conflict != null)
             {
-                return (default, default, null, ApiError.Conflict(
-                    "slot_unavailable", "That time overlaps another appointment."));
+                return (default, default, null, ApiError.Conflict(conflict.Code, conflict.Message));
             }
 
             return (start, end, service, null);

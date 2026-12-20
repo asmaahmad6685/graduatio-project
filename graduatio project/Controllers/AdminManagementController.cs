@@ -25,16 +25,19 @@ namespace graduatio_project.Controllers
         private readonly ApplicationDbContext _db;
         private readonly PasswordService _pwd;
         private readonly NotificationService _notifications;
+        private readonly SchedulingWriteCoordinator _writes;
 
-        // Wires the admin database context, password hashing and notifications.
+        // Wires the admin database context, password hashing, notifications and scheduling writes.
         public AdminManagementController(
             ApplicationDbContext db,
             PasswordService pwd,
-            NotificationService notifications)
+            NotificationService notifications,
+            SchedulingWriteCoordinator writes)
         {
             _db = db;
             _pwd = pwd;
             _notifications = notifications;
+            _writes = writes;
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -1774,39 +1777,68 @@ namespace graduatio_project.Controllers
                 }, "Choose a valid date and time.");
 
             //  الواجهة ترسل بداية الموعد فقط، ونحسب النهاية من مدة الخدمة
-            var endDateTime = dto.EndDateTime > startDateTime
-                ? dto.EndDateTime
-                : startDateTime.AddMinutes(service.DurationMinutes);
+            //  ولا نقبل نهاية أقصر من مدة الخدمة حتى لا يُحجز جزء من الخدمة فقط
+            var duration = service.DurationMinutes > 0 ? service.DurationMinutes : 30;
+            var durationEnd = startDateTime.AddMinutes(duration);
+            var endDateTime = dto.EndDateTime > durationEnd ? dto.EndDateTime : durationEnd;
 
-            var appointment = new Appointment
+            Appointment? appointment = null;
+            IActionResult? conflictResult = null;
+            try
             {
-                PatientId = dto.PatientId,
-                CenterId = dto.CenterId,
-                TherapistId = dto.TherapistId,
-                ServiceId = dto.ServiceId,
-                StartDateTime = startDateTime,
-                EndDateTime = endDateTime,
-                PriceAtBooking = service.Price,
-                PatientNotes = dto.PatientNotes?.Trim(),
-                Status = "Confirmed",  // Admin-created appointments are auto-confirmed
-                CreatedAt = DateTime.UtcNow
-            };
+                await _writes.ExecuteAsync([dto.TherapistId], [dto.PatientId], async () =>
+                {
+                    var conflict = await AppointmentConflictRules.FindAsync(
+                        _db, dto.PatientId, dto.TherapistId, startDateTime, endDateTime);
+                    if (conflict != null)
+                    {
+                        conflictResult = ApiError.Conflict(conflict.Code, conflict.Message);
+                        return false;
+                    }
 
-            _db.Appointments.Add(appointment);
-            await _db.SaveChangesAsync();
+                    appointment = new Appointment
+                    {
+                        PatientId = dto.PatientId,
+                        CenterId = dto.CenterId,
+                        TherapistId = dto.TherapistId,
+                        ServiceId = dto.ServiceId,
+                        StartDateTime = startDateTime,
+                        EndDateTime = endDateTime,
+                        PriceAtBooking = service.Price,
+                        PatientNotes = dto.PatientNotes?.Trim(),
+                        Status = "Confirmed",  // Admin-created appointments are auto-confirmed
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    _db.Appointments.Add(appointment);
+                    await _db.SaveChangesAsync();
+                    return true;
+                });
+            }
+            catch (SchedulingConflictException exception)
+            {
+                return ApiError.Conflict("slot_unavailable", exception.Message);
+            }
+
+            if (conflictResult != null)
+            {
+                return conflictResult;
+            }
+
+            var created = appointment!;
 
             return StatusCode(201, new
             {
-                id = appointment.AppointmentId.ToString(),
-                patientId = appointment.PatientId.ToString(),
-                centerId = appointment.CenterId.ToString(),
-                therapistId = appointment.TherapistId.ToString(),
-                serviceId = appointment.ServiceId.ToString(),
-                startDateTime = Iso(appointment.StartDateTime),
-                endDateTime = Iso(appointment.EndDateTime),
-                price = appointment.PriceAtBooking,
-                status = appointment.Status.ToLowerInvariant(),
-                createdAt = Iso(appointment.CreatedAt)
+                id = created.AppointmentId.ToString(),
+                patientId = created.PatientId.ToString(),
+                centerId = created.CenterId.ToString(),
+                therapistId = created.TherapistId.ToString(),
+                serviceId = created.ServiceId.ToString(),
+                startDateTime = Iso(created.StartDateTime),
+                endDateTime = Iso(created.EndDateTime),
+                price = created.PriceAtBooking,
+                status = created.Status.ToLowerInvariant(),
+                createdAt = Iso(created.CreatedAt)
             });
         }
 
@@ -1893,7 +1925,43 @@ namespace graduatio_project.Controllers
                     : dto.PatientNotes.Trim();
 
             appointment.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync();
+
+            var released = string.Equals(appointment.Status, "Cancelled", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(appointment.Status, "Rejected", StringComparison.OrdinalIgnoreCase);
+            IActionResult? conflictResult = null;
+            try
+            {
+                await _writes.ExecuteAsync(
+                    [appointment.TherapistId],
+                    [appointment.PatientId],
+                    async () =>
+                    {
+                        //  أي موعد فعّال لا يجوز أن يتداخل مع موعد آخر للمعالج أو المريض
+                        if (!released)
+                        {
+                            var conflict = await AppointmentConflictRules.FindAsync(
+                                _db, appointment.PatientId, appointment.TherapistId,
+                                appointment.StartDateTime, appointment.EndDateTime, appointment.AppointmentId);
+                            if (conflict != null)
+                            {
+                                conflictResult = ApiError.Conflict(conflict.Code, conflict.Message);
+                                return false;
+                            }
+                        }
+
+                        await _db.SaveChangesAsync();
+                        return true;
+                    });
+            }
+            catch (SchedulingConflictException exception)
+            {
+                return ApiError.Conflict("slot_unavailable", exception.Message);
+            }
+
+            if (conflictResult != null)
+            {
+                return conflictResult;
+            }
 
             //  المريض والمعالج يعلمان بالإلغاء أو الرفض ومعهما السبب المكتوب
             if (!string.IsNullOrWhiteSpace(dto.Status)

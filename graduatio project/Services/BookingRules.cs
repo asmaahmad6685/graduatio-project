@@ -20,8 +20,6 @@ namespace graduatio_project.Services
         //  خطوة الشبكة بالدقائق: ٣٠ دقيقة كما في العقد
         private const int StepMinutes = 30;
 
-        //  حالات الموعد التي لا تحجز وقتًا فعليًا
-        private static readonly string[] FreeStatuses = { "Cancelled", "Rejected" };
 
         //  نتحقق أن المركز معتمد وأن المعالج والخدمة يعنوان هذا المركز
         //  وأن المعالج يقدم الخدمة فعلًا؛ وإلا نرجع 404 بشفرة ثابتة
@@ -172,7 +170,7 @@ namespace graduatio_project.Services
             return slots.Contains(time.ToString("HH:mm"));
         }
 
-        //  كل مواعيد المعالج في اليوم المحدد التي تحجز وقتًا
+        //  كل مواعيد المعالج التي تحجز وقتًا في اليوم المحدد، بما فيها ما يمتد من اليوم السابق
         private static async Task<List<(TimeOnly start, TimeOnly end)>> GetBookedAsync(
             ApplicationDbContext context, int therapistId, DateOnly date)
         {
@@ -181,9 +179,10 @@ namespace graduatio_project.Services
 
             var rows = await context.Appointments.AsNoTracking()
                 .Where(a => a.TherapistId == therapistId
-                    && a.StartDateTime >= dayStart
+                    && a.Status.ToUpper() != "CANCELLED"
+                    && a.Status.ToUpper() != "REJECTED"
                     && a.StartDateTime < dayEnd
-                    && !FreeStatuses.Contains(a.Status))
+                    && a.EndDateTime > dayStart)
                 .Select(a => new { a.StartDateTime, a.EndDateTime })
                 .ToListAsync();
 
